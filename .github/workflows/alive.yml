@@ -1,0 +1,54 @@
+# A dead man's switch: a program on a laptop orders one run of this every ten minutes, as a sign of life.
+# Each run first waits (the waiting times "soon" and "later" are set in the settings of this repository, under Environments).
+# A new sign cancels the run before it while that one still waits. So on a normal day no computer has to start here.
+# If no new sign comes, the run looks once more, fails, and GitHub sends an e-mail to the owner. A cancelled run sends none.
+name: Practice bot gives no sign of life
+run-name: ${{ inputs.bot }}
+on:
+  workflow_dispatch:
+    inputs:
+      bot:
+        description: Which one
+        required: true
+      wait:
+        description: soon = the next sign comes in ten minutes, later = after a pause, alarm = something is wrong, none = ended on purpose, test
+        required: true
+concurrency:
+  group: ${{ inputs.bot }}
+  cancel-in-progress: true
+permissions:
+  actions: read
+jobs:
+  silent:
+    name: The laptop or the bot is silent
+    if: inputs.wait == 'soon' || inputs.wait == 'later'
+    environment: ${{ inputs.wait }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Look for a newer sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          T: ${{ inputs.bot }}
+        run: |
+          for n in 1 2 3; do
+            new=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/alive.yml/runs?per_page=50" --jq '[.workflow_runs[] | select(.display_title == env.T)][0].id') && [ -n "$new" ] && break
+            sleep 10
+          done
+          if [ -z "$new" ]; then echo "::error::GitHub could not look for newer signs. Please look at the laptop."; exit 1; fi
+          if [ "$new" = "$GITHUB_RUN_ID" ]; then echo "::error::No sign of life any more. Please look at the laptop."; exit 1; fi
+          echo "A newer sign has come (run $new). Everything is fine."
+  stopped:
+    name: The laptop is on, but the bot has stopped or cannot trade
+    if: inputs.wait == 'alarm'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "::error::The laptop is on, but the bot has stopped or cannot trade. The window on the laptop says why."; exit 1
+  test:
+    name: This was only a test
+    if: inputs.wait == 'test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "::error::This was only a test of the alarm."; exit 1
